@@ -1,12 +1,6 @@
-
-# Salida de compilación de Eclipse
-/bin/
-
-
-# Configuración personal de Eclipse
-.settings/
-/target/
-
+# Compilados
 target/
 bin/
+
+# Base de datos local
 gym.db
