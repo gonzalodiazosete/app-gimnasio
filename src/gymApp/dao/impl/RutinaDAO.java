@@ -1,102 +1,131 @@
 package gymApp.dao.impl;
 
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileReader;
-import java.io.FileWriter;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 
-import gymApp.config.Configuracion;
+import gymApp.gestores.Conexion;
 import gymApp.dao.IRutinaDAO;
 import gymApp.model.Ejercicio;
 import gymApp.model.Rutina;
 
 public class RutinaDAO implements IRutinaDAO {
 
-    // De momento fijos; más adelante irán a application.properties
-	private static final String RUTA = Configuracion.get("ruta.rutinas");
-	private static final String SEPARADOR = Configuracion.get("separador");
+	@Override
+	public boolean guardar(Rutina rutina) {
+		try (Connection con = Conexion.abrir()) {
+			// Transaccion: o se guarda la rutina entera o no se guarda nada
+			con.setAutoCommit(false);
+			try {
+				borrar(con, rutina.getDia()); // sustituye si ya existia
+				int id = insertarRutina(con, rutina.getDia());
+				insertarEjercicios(con, id, rutina);
+				con.commit();
+				return true;
+			} catch (SQLException e) {
+				con.rollback();
+				throw e;
+			}
+		} catch (SQLException e) {
+			System.out.println("Error al guardar la rutina: " + e.getMessage());
+			return false;
+		}
+	}
 
-    @Override
-    public boolean guardar(Rutina rutina) {
-        Map<String, Rutina> rutinas = cargarTodas();
-        rutinas.put(rutina.getDia().toLowerCase(), rutina); // sustituye si ya existía
-        return escribirTodas(rutinas);
-    }
+	@Override
+	public Rutina obtenerPorDia(String dia) {
+		try (Connection con = Conexion.abrir()) {
+			return leer(con, dia);
+		} catch (SQLException e) {
+			throw new IllegalStateException("Error al leer la rutina: " + e.getMessage(), e);
+		}
+	}
 
-    @Override
-    public Rutina obtenerPorDia(String dia) {
-        return cargarTodas().get(dia.toLowerCase());
-    }
+	@Override
+	public List<Rutina> obtenerTodas() {
+		List<Rutina> rutinas = new ArrayList<>();
+		try (Connection con = Conexion.abrir();
+				PreparedStatement ps = con.prepareStatement("SELECT dia FROM rutina ORDER BY id");
+				ResultSet rs = ps.executeQuery()) {
+			while (rs.next()) {
+				rutinas.add(leer(con, rs.getString("dia")));
+			}
+			return rutinas;
+		} catch (SQLException e) {
+			throw new IllegalStateException("Error al leer las rutinas: " + e.getMessage(), e);
+		}
+	}
 
-    @Override
-    public List<Rutina> obtenerTodas() {
-        return new ArrayList<>(cargarTodas().values());
-    }
+	@Override
+	public boolean eliminar(String dia) {
+		try (Connection con = Conexion.abrir()) {
+			return borrar(con, dia) > 0;
+		} catch (SQLException e) {
+			System.out.println("Error al eliminar la rutina: " + e.getMessage());
+			return false;
+		}
+	}
 
-    @Override
-    public boolean eliminar(String dia) {
-        Map<String, Rutina> rutinas = cargarTodas();
-        if (rutinas.remove(dia.toLowerCase()) == null) {
-            return false; // no había rutina ese día
-        }
-        return escribirTodas(rutinas);
-    }
+	// Los ejercicios se borran solos por el ON DELETE CASCADE
+	private int borrar(Connection con, String dia) throws SQLException {
+		try (PreparedStatement ps = con.prepareStatement("DELETE FROM rutina WHERE dia = ?")) {
+			ps.setString(1, dia);
+			return ps.executeUpdate();
+		}
+	}
 
-    private Map<String, Rutina> cargarTodas() {
-        Map<String, Rutina> rutinas = new LinkedHashMap<>();
-        File archivo = new File(RUTA);
-        if (!archivo.exists()) {
-            return rutinas;
-        }
-        try (BufferedReader br = new BufferedReader(new FileReader(archivo))) {
-            String linea;
-            Rutina actual = null;
-            while ((linea = br.readLine()) != null) {
-                String[] partes = linea.split(SEPARADOR);
-                switch (partes[0]) {
-                case "Rutina":
-                    actual = new Rutina(partes[1]);
-                    rutinas.put(partes[1].toLowerCase(), actual);
-                    break;
-                case "Ejercicio":
-                    if (actual != null) {
-                        String nombre = partes[1];
-                        int series = Integer.parseInt(partes[2]);
-                        int repeticiones = Integer.parseInt(partes[3]);
-                        double peso = Double.parseDouble(partes[4]);
-                        double descanso = Double.parseDouble(partes[5]);
-                        actual.agregarEjercicio(new Ejercicio(nombre, series, repeticiones, peso, descanso));
-                    }
-                    break;
-                }
-            }
-        } catch (Exception e) {
-            System.out.println("Error al leer las rutinas: " + e.getMessage());
-        }
-        return rutinas;
-    }
+	private int insertarRutina(Connection con, String dia) throws SQLException {
+		try (PreparedStatement ps = con.prepareStatement("INSERT INTO rutina (dia) VALUES (?)")) {
+			ps.setString(1, dia);
+			ps.executeUpdate();
+		}
+		try (Statement st = con.createStatement(); ResultSet rs = st.executeQuery("SELECT last_insert_rowid()")) {
+			rs.next();
+			return rs.getInt(1);
+		}
+	}
 
-    private boolean escribirTodas(Map<String, Rutina> rutinas) {
-        try (BufferedWriter bw = new BufferedWriter(new FileWriter(RUTA))) {
-            for (Rutina rutina : rutinas.values()) {
-                bw.write("Rutina" + SEPARADOR + rutina.getDia());
-                bw.newLine();
-                for (Ejercicio ej : rutina.getListaEjercicios()) {
-                    bw.write("Ejercicio" + SEPARADOR + ej.getNombre() + SEPARADOR + ej.getSeries()
-                            + SEPARADOR + ej.getRepeticiones() + SEPARADOR + ej.getPeso()
-                            + SEPARADOR + ej.getDescansoMinutos());
-                    bw.newLine();
-                }
-            }
-            return true;
-        } catch (Exception e) {
-            System.out.println("Error al guardar las rutinas: " + e.getMessage());
-            return false;
-        }
-    }
+	private void insertarEjercicios(Connection con, int rutinaId, Rutina rutina) throws SQLException {
+		String sql = "INSERT INTO ejercicio (rutina_id, nombre, series, repeticiones, peso, descanso) "
+				+ "VALUES (?, ?, ?, ?, ?, ?)";
+		try (PreparedStatement ps = con.prepareStatement(sql)) {
+			for (Ejercicio ej : rutina.getListaEjercicios()) {
+				ps.setInt(1, rutinaId);
+				ps.setString(2, ej.getNombre());
+				ps.setInt(3, ej.getSeries());
+				ps.setInt(4, ej.getRepeticiones());
+				ps.setDouble(5, ej.getPeso());
+				ps.setDouble(6, ej.getDescansoMinutos());
+				ps.executeUpdate();
+			}
+		}
+	}
+
+	private Rutina leer(Connection con, String dia) throws SQLException {
+		String sqlRutina = "SELECT id, dia FROM rutina WHERE dia = ?";
+		String sqlEjercicios = "SELECT * FROM ejercicio WHERE rutina_id = ? ORDER BY id";
+		try (PreparedStatement psRutina = con.prepareStatement(sqlRutina)) {
+			psRutina.setString(1, dia);
+			try (ResultSet rsRutina = psRutina.executeQuery()) {
+				if (!rsRutina.next()) {
+					return null;
+				}
+				Rutina rutina = new Rutina(rsRutina.getString("dia"));
+				try (PreparedStatement ps = con.prepareStatement(sqlEjercicios)) {
+					ps.setInt(1, rsRutina.getInt("id"));
+					try (ResultSet rs = ps.executeQuery()) {
+						while (rs.next()) {
+							rutina.agregarEjercicio(new Ejercicio(rs.getString("nombre"), rs.getInt("series"),
+									rs.getInt("repeticiones"), rs.getDouble("peso"), rs.getDouble("descanso")));
+						}
+					}
+				}
+				return rutina;
+			}
+		}
+	}
 }

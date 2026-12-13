@@ -1,4 +1,4 @@
-package gymApp.config;
+package gymApp.gestores;
 
 import java.io.FileInputStream;
 import java.io.IOException;
